@@ -25,7 +25,7 @@ jobs:
           cache: pip
           cache-dependency-path: requirements-dev.txt
       # CPU-only torch first: the default Linux wheel drags in multi-GB CUDA libraries
-      - run: pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu -c requirements-dev.txt
+      - run: pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu --extra-index-url https://pypi.org/simple -c requirements-dev.txt
       - run: pip install -e ".[all,dev]" -c requirements-dev.txt
       - run: ruff check src
       - run: ruff format --check src
