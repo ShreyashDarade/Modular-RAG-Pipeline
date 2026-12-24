@@ -5,12 +5,14 @@ from __future__ import annotations
 from dataclasses import asdict
 from typing import Any
 
-from src.chat.service import ChatDelta, ChatEvent, ChatFinished, ChatStarted
+from src.adapters.models.catalog import PROVIDERS, AvailableModel, is_configured
+from src.adapters.models.registry import ModelRegistry
 from src.contracts.models import (
     ChatDeltaEvent,
     ChatEndEvent,
     ChatStartEvent,
     ChatStreamEvent,
+    ChatToolEvent,
     CollectionInfo,
     ContextChunk,
     DocumentInfo,
@@ -18,11 +20,20 @@ from src.contracts.models import (
     JobResponse,
     ModelInfo,
     ModelsResponse,
+    ProviderInfo,
+    ProviderModel,
+    ProviderModelsResponse,
     RetrievedChunk,
+    ToolInfo,
+    ToolServerInfo,
+    ToolUseInfo,
 )
+from src.core.config import Settings
 from src.core.specs import RagConfig
-from src.core.types import DocumentRecord, JobRecord, RetrievedDocument
-from src.models.registry import ModelRegistry
+from src.core.types import DocumentRecord, JobRecord, RetrievedDocument, ToolUse
+from src.ports.registry import Registries
+from src.ports.tools import ToolServerStatus
+from src.services.chat.service import ChatDelta, ChatEvent, ChatFinished, ChatStarted
 
 
 def chunk_of(doc: RetrievedDocument) -> RetrievedChunk:
@@ -92,6 +103,8 @@ def collection_infos(config: RagConfig) -> list[CollectionInfo]:
             parsers=list(spec.parsers) if spec.parsers is not None else None,
             indices=dict(spec.index_names().items()),
             default=name == config.default_collection,
+            chunker=spec.chunker.name,
+            parsing=spec.parsing.strategy,
         )
         for name, spec in sorted(config.collections.items())
     ]
@@ -110,6 +123,40 @@ def models_response(config: RagConfig, models: ModelRegistry) -> ModelsResponse:
     )
 
 
+def provider_infos(registries: Registries, settings: Settings) -> list[ProviderInfo]:
+    return [
+        ProviderInfo(
+            name=p.name,
+            label=p.label,
+            configured=is_configured(p, settings),
+            chat=p.name in registries.chat_providers,
+            embeddings=p.name in registries.embedding_providers,
+            key_variable=p.key_variable,
+        )
+        for p in PROVIDERS.values()
+    ]
+
+
+def provider_models(provider: str, found: list[AvailableModel]) -> ProviderModelsResponse:
+    return ProviderModelsResponse(
+        provider=provider, models=[ProviderModel(ref=m.ref, id=m.id, kind=m.kind) for m in found]
+    )
+
+
+def tool_use(use: ToolUse) -> ToolUseInfo:
+    return ToolUseInfo(**asdict(use))
+
+
+def tool_server(status: ToolServerStatus) -> ToolServerInfo:
+    return ToolServerInfo(
+        name=status.name,
+        transport=status.transport,
+        connected=status.connected,
+        tools=[ToolInfo(name=t.name, description=t.description) for t in status.tools],
+        error=status.error,
+    )
+
+
 def document_info(record: DocumentRecord) -> DocumentInfo:
     return DocumentInfo(**{k: v for k, v in asdict(record).items() if k != "status"})
 
@@ -124,6 +171,8 @@ def stream_event(event: ChatEvent) -> ChatStreamEvent:
                 model=event.model,
                 context=ranked_context(event.documents),
             )
+        case ToolUse():
+            return ChatToolEvent(**asdict(event))
         case ChatDelta():
             return ChatDeltaEvent(text=event.text)
         case ChatFinished():

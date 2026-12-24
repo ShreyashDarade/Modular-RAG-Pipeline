@@ -5,6 +5,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
 
+from src.core.types import ParsingStrategy
+
 
 @dataclass(frozen=True, slots=True)
 class TextBlock:
@@ -40,6 +42,15 @@ class ParsedUnit:
     images: list[ImageRef] = field(default_factory=list)
 
 
+@dataclass(frozen=True, slots=True)
+class ParseOptions:
+    """The collection's (or the request's) parsing choices; a parser uses what applies to its format."""
+
+    strategy: ParsingStrategy = "auto"
+    ocr_dpi: int = 200
+    min_page_chars: int = 32
+
+
 class Parser(Protocol):
     """Reads one file type. ``iter_units`` is synchronous and streams, so a 500-page scan is
     never held in memory; the ingestion service drives it from a dedicated thread."""
@@ -47,14 +58,15 @@ class Parser(Protocol):
     name: str
     extensions: frozenset[str]
 
-    def iter_units(self, path: Path) -> Iterator[ParsedUnit]: ...
+    def iter_units(self, path: Path, options: ParseOptions) -> Iterator[ParsedUnit]: ...
 
 
 @dataclass(frozen=True, slots=True)
 class OcrResult:
     text: str
     language: str
-    confidence: float
+    #: 0..1, or ``None`` when the engine reports none.
+    confidence: float | None
 
 
 class OcrEngine(Protocol):

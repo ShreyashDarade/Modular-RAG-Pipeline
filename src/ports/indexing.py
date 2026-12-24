@@ -13,7 +13,7 @@ class IndexSpec:
 
     name: str
     dims: int | None
-    #: Per-index overrides of the global ES_* settings (``None`` = use the global value).
+    #: Per-index overrides of the global settings (``None`` = use the global value).
     shards: int | None = None
     replicas: int | None = None
     vector_index_type: str | None = None
@@ -47,9 +47,6 @@ class Searcher(Protocol):
 
     async def fetch(self, indices: Sequence[str], chunk_ids: Sequence[str]) -> list[RawHit]: ...
 
-    async def sample(self, index: str, size: int, seed: int) -> list[RawHit]:
-        """A reproducible pseudo-random sample of up to ``size`` chunks (used to build evaluation sets)."""
-
 
 class DocumentRegistry(Protocol):
     async def get(self, collection: str, source: str) -> DocumentRecord | None: ...
@@ -59,3 +56,19 @@ class DocumentRegistry(Protocol):
     async def delete(self, collection: str, source: str) -> None: ...
 
     async def list(self, collection: str, *, limit: int, offset: int) -> tuple[list[DocumentRecord], int]: ...
+
+
+class VectorStore(Protocol):
+    """One database holding the chunks (lexical + vector search) and the ingestion ledger. Selected with
+    ``VECTOR_STORE``; the three parts are separate so that each consumer sees only what it uses."""
+
+    writer: IndexWriter
+    searcher: Searcher
+    registry: DocumentRegistry
+
+    async def start(self) -> None:
+        """Connect. Called once, before any other method."""
+
+    async def ping(self) -> None: ...
+
+    async def close(self) -> None: ...

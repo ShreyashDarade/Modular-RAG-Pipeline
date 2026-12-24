@@ -73,7 +73,7 @@ desktop.ini
 data/
 !data/.gitkeep
 
-# Model weights (downloaded at runtime) - the top-level directory only; src/models is source code
+# Model weights (downloaded at runtime) - the top-level directory only; src/adapters/models is source code
 /models/
 !/models/.gitkeep
 
@@ -95,7 +95,6 @@ temp/
 # =========================
 # Testing
 # =========================
-.pytest_cache/
 .coverage
 htmlcov/
 .tox/
@@ -137,8 +136,6 @@ dump.rdb
 *.tiff
 *.gif
 *.bmp
-!docs/*.png
-!docs/*.jpg
 
 # =========================
 # Compiled/Optimized
@@ -165,3 +162,6 @@ MANIFEST
 # Tool caches
 .import_linter_cache/
 .grimp_cache/
+
+# RAG_CONFIG: can hold MCP credentials
+rag.toml

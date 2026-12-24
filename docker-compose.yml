@@ -18,8 +18,8 @@ x-common-env: &common-env
   ES_NUMBER_OF_REPLICAS: "0"       # single-node cluster; use >=1 on a real cluster
   DATA_DIR: /data
   # Models and collections come from OPENAI_* in .env by default. To declare several models and
-  # collections, copy config/rag.example.toml, delete the profiles you do not use (every profile
-  # is validated at start-up), mount it, and set RAG_CONFIG to its path.
+  # collections, write a rag.toml (see "Configuration" in README.md; every profile is validated at
+  # start-up), mount it, and set RAG_CONFIG to its path.
 
 services:
   elasticsearch:
@@ -29,7 +29,7 @@ services:
       xpack.security.enabled: "false"
       ES_JAVA_OPTS: -Xms1g -Xmx1g
     volumes: [esdata:/usr/share/elasticsearch/data]
-    ports: ["9200:9200"]
+    ports: ["127.0.0.1:9200:9200"]   # no authentication: reachable from this machine only
     healthcheck:
       test: ["CMD-SHELL", "curl -fs http://localhost:9200/_cluster/health || exit 1"]
       interval: 10s

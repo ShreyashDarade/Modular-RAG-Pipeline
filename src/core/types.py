@@ -3,13 +3,27 @@
 from __future__ import annotations
 
 import time
-from dataclasses import dataclass, field
+from collections.abc import Mapping
+from dataclasses import dataclass, field, fields
 from typing import Any, Literal
 
 ContentKind = Literal["text", "table", "image"]
 CONTENT_KINDS: tuple[ContentKind, ...] = ("text", "table", "image")
 
-Role = Literal["system", "user", "assistant"]
+Role = Literal["system", "user", "assistant", "tool"]
+
+SearchMode = Literal["hybrid", "vector", "keyword"]
+SEARCH_MODES: tuple[SearchMode, ...] = ("hybrid", "vector", "keyword")
+
+ParsingStrategy = Literal["fast", "auto", "layout", "ocr"]
+PARSING_STRATEGIES: tuple[ParsingStrategy, ...] = ("fast", "auto", "layout", "ocr")
+
+
+def known_fields[T](cls: type[T], stored: Mapping[str, Any]) -> dict[str, Any]:
+    """The part of a stored record this version knows. During a rolling update, or after a rollback, records
+    written by a newer version carry fields that this one has never heard of."""
+    names = {f.name for f in fields(cls)}  # type: ignore[arg-type]
+    return {k: v for k, v in stored.items() if k in names}
 
 
 def content_type_label(parser: str, kind: ContentKind) -> str:
@@ -19,9 +33,59 @@ def content_type_label(parser: str, kind: ContentKind) -> str:
 
 # --- chat ----------------------------------------------------------------------------------
 @dataclass(frozen=True, slots=True)
+class ToolSpec:
+    """A tool offered to a chat model. The model decides from ``description`` when to call it."""
+
+    name: str
+    description: str
+    input_schema: dict[str, Any]
+
+
+@dataclass(frozen=True, slots=True)
+class ToolCall:
+    id: str
+    name: str
+    arguments: dict[str, Any]
+
+
+@dataclass(frozen=True, slots=True)
+class ToolUse:
+    """What a tool call did, reported to the caller next to the answer."""
+
+    name: str
+    arguments: dict[str, Any]
+    ok: bool
+    result: str
+
+
+@dataclass(frozen=True, slots=True)
 class ChatMessage:
     role: Role
     content: str
+    #: Calls requested by an ``assistant`` message.
+    tool_calls: tuple[ToolCall, ...] = ()
+    #: The call a ``tool`` message answers.
+    tool_call_id: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class ModelTurn:
+    """One reply of a chat model that was offered tools: text, tool calls, or both."""
+
+    text: str
+    tool_calls: tuple[ToolCall, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class AnswerOptions:
+    """How to generate an answer. ``None`` always means "the configured default"."""
+
+    #: A configured profile name, or ``provider/model`` for any model the provider offers.
+    model: str | None = None
+    #: The caller's own key for ``provider/model``. Used for this request only, never stored.
+    api_key: str | None = field(default=None, repr=False)
+    style: str | None = None
+    use_tools: bool | None = None
 
 
 # --- indexing ------------------------------------------------------------------------------
@@ -84,6 +148,8 @@ class DocumentRecord:
     image_chunks: int = 0
     total_pages: int = 0
     parser: str = ""
+    chunker: str = ""
+    parsing: str = ""
     kinds: list[str] = field(default_factory=list)
     completed_at: int = field(default_factory=lambda: int(time.time() * 1000))
 
@@ -122,6 +188,8 @@ class RetrievalScope:
     collections: tuple[str, ...]
     kinds: tuple[ContentKind, ...] = CONTENT_KINDS
     sources: tuple[str, ...] = ()
+    mode: SearchMode | None = None
+    top_k: int | None = None
 
 
 @dataclass(slots=True)
@@ -154,6 +222,7 @@ class AnswerResult:
     answer: str
     model: str
     documents: list[RetrievedDocument]
+    tool_uses: list[ToolUse] = field(default_factory=list)
 
 
 @dataclass(slots=True)
@@ -163,6 +232,7 @@ class ChatResult:
     standalone_query: str
     model: str
     documents: list[RetrievedDocument]
+    tool_uses: list[ToolUse] = field(default_factory=list)
 
 
 # --- jobs ----------------------------------------------------------------------------------
@@ -173,6 +243,9 @@ class JobSpec:
     force: bool = False
     image_language: str | None = None
     kinds: tuple[ContentKind, ...] | None = None
+    #: Per-document overrides of the collection's chunking and parsing strategy.
+    chunker: str | None = None
+    parsing: ParsingStrategy | None = None
 
 
 JobStatus = Literal["queued", "running", "succeeded", "failed"]

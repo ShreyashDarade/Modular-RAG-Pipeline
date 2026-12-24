@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ai-rag-info"
-version = "2.0.0"
+version = "3.0.0"
 description = "Modular, horizontally scalable RAG: multi-format ingestion with OCR, selective multi-collection hybrid retrieval, multi-model chat, MCP server"
 readme = "README.md"
 requires-python = ">=3.12"
@@ -13,17 +13,11 @@ license-files = ["LICENSE"]
 authors = [{name = "Turinton AI", email = "support@turinton.ai"}]
 keywords = ["rag", "ocr", "elasticsearch", "openai", "mcp", "fastapi", "multilingual"]
 
-# Core = the thin client: `pip install ai-rag-info` gives `ai_rag_info.RagClient` and the shared models and
-# errors, with no engine, no Elasticsearch, no torch (docs/adr/0005). The engine is the `engine` extra.
+# Core = the engine: everything the retrieval / chat path needs. Deliberately free of OCR, PDF and torch so that
+# API replicas stay small and start fast. Each extra below adds one process or capability to it.
 dependencies = [
     "pydantic>=2.13",
     "httpx>=0.28",
-]
-
-[project.optional-dependencies]
-# The engine: everything the retrieval / chat path needs, in-process (`ai_rag_info.Rag`) or behind the API.
-# Deliberately free of OCR, PDF and torch so that API replicas stay small and start fast.
-engine = [
     "pydantic-settings>=2.15",
     "langchain-core>=1.6",
     "langchain-text-splitters>=1.1",
@@ -33,17 +27,16 @@ engine = [
     "prometheus-client>=0.26",
     "langdetect>=1.0.9",
 ]
-# Every extra below includes the engine: each one adds something to it.
+
+[project.optional-dependencies]
 # HTTP API replica (stateless; no OCR stack).
 api = [
-    "ai-rag-info[engine]",
     "fastapi>=0.142",
     "uvicorn[standard]>=0.54",
     "python-multipart>=0.0.32",
 ]
 # Ingestion worker: parsers, OCR, keyword extraction, file watching.
 worker = [
-    "ai-rag-info[engine]",
     "pymupdf>=1.28",
     "pandas>=3.0",
     "tabulate>=0.10",
@@ -56,78 +49,47 @@ worker = [
     "watchdog>=6.0",
 ]
 # Additional document types (each parser reports a clear error if its extra is missing).
-docx = ["ai-rag-info[engine]", "python-docx>=1.2"]
-xlsx = ["ai-rag-info[engine]", "openpyxl>=3.1"]
+docx = ["python-docx>=1.2"]
+xlsx = ["openpyxl>=3.1"]
 # Additional chat / embedding providers (OpenAI and Azure OpenAI are built in).
-anthropic = ["ai-rag-info[engine]", "langchain-anthropic>=1.7"]
-google = ["ai-rag-info[engine]", "langchain-google-genai>=4.4"]
-ollama = ["ai-rag-info[engine]", "langchain-ollama>=1.1"]
+anthropic = ["langchain-anthropic>=1.7"]
+google = ["langchain-google-genai>=4.4"]
+ollama = ["langchain-ollama>=1.1"]
 # Self-hosted models (no API key): the `huggingface` embedding provider and the `cross-encoder` reranker.
 local = [
-    "ai-rag-info[engine]",
     "transformers>=4.50",
     "torch>=2.14",
 ]
 # Model Context Protocol server.
-mcp = ["ai-rag-info[engine]", "mcp>=2.3"]
-cli = ["ai-rag-info[engine]", "typer>=0.27"]
+mcp = ["mcp>=2.3"]
+cli = ["typer>=0.27"]
+# Vector stores other than Elasticsearch.
+qdrant = ["qdrant-client>=1.15"]
+pgvector = ["asyncpg>=0.30"]
+# OCR without torch (needs the tesseract program; for a worker image built without `easyocr`, or next to it).
+tesseract = ["pytesseract>=0.3.13", "pillow>=12.3", "opencv-python-headless>=5.0", "numpy>=2.5"]
 all = [
-    "ai-rag-info[engine,api,worker,docx,xlsx,anthropic,google,ollama,local,mcp,cli]",
+    "ai-rag-info[qdrant,pgvector,tesseract,api,worker,docx,xlsx,anthropic,google,ollama,local,mcp,cli]",
 ]
 dev = [
-    "pytest>=9.1",
-    "pytest-asyncio>=1.4",
-    "fakeredis>=2.39",
     "ruff>=0.16",
     "mypy>=2.4",
-    "psutil>=7.0",  # scripts/benchmark.py
-    "import-linter>=2.1",  # architecture contracts (tests/architecture, CI)
-    "griffe>=1.5",  # public-API diff against the last release (CI)
+    "import-linter>=2.1",  # the architecture contracts below
 ]
 
 [project.scripts]
-rag = "src.cli.app:app"
-rag-api = "src.api.main:run"
-rag-worker = "src.worker:main"
-rag-mcp = "src.mcp_server.main:main"
+rag = "src.entrypoints.cli.main:app"
+rag-api = "src.entrypoints.api.main:run"
+rag-worker = "src.entrypoints.worker.main:main"
+rag-mcp = "src.entrypoints.mcp_server.main:main"
 
 [tool.setuptools.packages.find]
-include = ["src*", "ai_rag_info*"]
+include = ["src*"]
 
-[tool.setuptools.package-data]
-ai_rag_info = ["py.typed"]
-
-# Where each heavy third-party library may be imported (docs/framework.md, section 2). The Import Linter contracts
-# below enforce it for the modules they list; tests/architecture/test_layers.py enforces it for EVERY module,
-# so a package added later cannot quietly import elasticsearch.
-[tool.architecture.confinement]
-cv2 = ["src.parsing"]
-docx = ["src.parsing"]
-easyocr = ["src.parsing"]
-elasticsearch = ["src.indexing"]
-fastapi = ["src.api", "src.mcp_server"]
-langchain_core = ["src.models"]
-langchain_openai = ["src.models"]
-langchain_text_splitters = ["src.chunking"]
-mcp = ["src.mcp_server"]
-numpy = ["src.parsing"]
-openpyxl = ["src.parsing"]
-prometheus_client = ["src.api", "src.runtime", "src.worker"]
-pydantic_settings = ["src.core.config"]
-pymupdf = ["src.parsing"]
-redis = ["src.chat", "src.jobs", "src.runtime"]
-sklearn = ["src.chunking"]
-starlette = ["src.api"]
-torch = ["src.parsing"]
-typer = ["src.cli"]
-uvicorn = ["src.api"]
-watchdog = ["src.ingestion"]
-
-# --- Architecture contracts (docs/framework.md, section 2; docs/adr/0002) ----------------------------------
-# Run with `lint-imports`; enforced in CI and by tests/architecture/. Type-checking-only imports create no
-# runtime coupling and are not counted.
+# --- Architecture contracts: run with `lint-imports`, enforced in CI (README.md, "Architecture") ------------
+# Type-checking-only imports create no runtime coupling and are not counted.
 [tool.importlinter]
-root_packages = ["src", "ai_rag_info"]
+root_packages = ["src"]
 include_external_packages = true
 exclude_type_checking_imports = true
 
@@ -135,1056 +97,96 @@ exclude_type_checking_imports = true
 name = "Layered architecture: dependencies point inward"
 type = "layers"
 layers = [
-    "ai_rag_info.embedded | ai_rag_info.extend | ai_rag_info.testing",
-    "src.api | src.cli | src.worker",
-    "src.mcp_server | src.evaluation",
+    "src.entrypoints.api | src.entrypoints.cli | src.entrypoints.worker",
+    "src.entrypoints.mcp_server",
     "src.application",
-    "src.core.container",
-    "src.core.bootstrap",
-    "src.chat",
-    "src.retrieval | src.ingestion",
-    "src.indexing | src.jobs | src.chunking | src.parsing | src.models",
-    "src.runtime",
-    "src.core.registry",
+    "src.composition.container",
+    "src.composition.bootstrap",
+    "src.services.chat",
+    "src.services.retrieval | src.services.ingestion",
+    "src.services.prompts",
+    "src.adapters.vector_stores | src.adapters.jobs | src.adapters.chunking | src.adapters.parsing | src.adapters.mcp_client",
+    "src.adapters.models",
+    "src.adapters.runtime",
     "src.ports",
+    "src.contracts",
     "src.core.config",
     "src.core.specs | src.core.kinds",
-    "src.contracts",
     "src.core.types | src.core.errors | src.core.logger",
 ]
 
+# Each heavy third-party library is confined to the package that wraps it: swapping one touches one folder.
 [[tool.importlinter.contracts]]
-name = "cv2 is imported only by src.parsing"
-type = "forbidden"
-source_modules = [
-    "src.api",
-    "src.application",
-    "src.chat",
-    "src.chunking",
-    "src.cli",
-    "src.contracts",
-    "src.core.bootstrap",
-    "src.core.config",
-    "src.core.container",
-    "src.core.errors",
-    "src.core.kinds",
-    "src.core.logger",
-    "src.core.registry",
-    "src.core.specs",
-    "src.core.types",
-    "src.evaluation",
-    "src.indexing",
-    "src.ingestion",
-    "src.jobs",
-    "src.mcp_server",
-    "src.models",
-    "src.ports",
-    "src.retrieval",
-    "src.runtime",
-    "src.worker",
-    "ai_rag_info.embedded",
-    "ai_rag_info.extend",
-    "ai_rag_info.testing",
-    "ai_rag_info.client",
-    "ai_rag_info.errors",
-    "ai_rag_info.models",
-    "ai_rag_info._backend",
-    "ai_rag_info._compat",
-    "ai_rag_info._facade",
-    "ai_rag_info._http",
-    "ai_rag_info._sse",
-    "ai_rag_info._sync",
-    "ai_rag_info._version",
-]
-forbidden_modules = ["cv2"]
-allow_indirect_imports = true
+name = "adapters.parsing only: cv2, docx, easyocr, numpy, openpyxl, pymupdf, pytesseract, torch"
+type = "protected"
+protected_modules = ["cv2", "docx", "easyocr", "numpy", "openpyxl", "pymupdf", "pytesseract", "torch"]
+allowed_importers = ["src.adapters.parsing"]
 
 [[tool.importlinter.contracts]]
-name = "docx is imported only by src.parsing"
-type = "forbidden"
-source_modules = [
-    "src.api",
-    "src.application",
-    "src.chat",
-    "src.chunking",
-    "src.cli",
-    "src.contracts",
-    "src.core.bootstrap",
-    "src.core.config",
-    "src.core.container",
-    "src.core.errors",
-    "src.core.kinds",
-    "src.core.logger",
-    "src.core.registry",
-    "src.core.specs",
-    "src.core.types",
-    "src.evaluation",
-    "src.indexing",
-    "src.ingestion",
-    "src.jobs",
-    "src.mcp_server",
-    "src.models",
-    "src.ports",
-    "src.retrieval",
-    "src.runtime",
-    "src.worker",
-    "ai_rag_info.embedded",
-    "ai_rag_info.extend",
-    "ai_rag_info.testing",
-    "ai_rag_info.client",
-    "ai_rag_info.errors",
-    "ai_rag_info.models",
-    "ai_rag_info._backend",
-    "ai_rag_info._compat",
-    "ai_rag_info._facade",
-    "ai_rag_info._http",
-    "ai_rag_info._sse",
-    "ai_rag_info._sync",
-    "ai_rag_info._version",
-]
-forbidden_modules = ["docx"]
-allow_indirect_imports = true
+name = "adapters.vector_stores only: elasticsearch, qdrant_client, asyncpg"
+type = "protected"
+protected_modules = ["elasticsearch", "qdrant_client", "asyncpg"]
+allowed_importers = ["src.adapters.vector_stores"]
 
 [[tool.importlinter.contracts]]
-name = "easyocr is imported only by src.parsing"
-type = "forbidden"
-source_modules = [
-    "src.api",
-    "src.application",
-    "src.chat",
-    "src.chunking",
-    "src.cli",
-    "src.contracts",
-    "src.core.bootstrap",
-    "src.core.config",
-    "src.core.container",
-    "src.core.errors",
-    "src.core.kinds",
-    "src.core.logger",
-    "src.core.registry",
-    "src.core.specs",
-    "src.core.types",
-    "src.evaluation",
-    "src.indexing",
-    "src.ingestion",
-    "src.jobs",
-    "src.mcp_server",
-    "src.models",
-    "src.ports",
-    "src.retrieval",
-    "src.runtime",
-    "src.worker",
-    "ai_rag_info.embedded",
-    "ai_rag_info.extend",
-    "ai_rag_info.testing",
-    "ai_rag_info.client",
-    "ai_rag_info.errors",
-    "ai_rag_info.models",
-    "ai_rag_info._backend",
-    "ai_rag_info._compat",
-    "ai_rag_info._facade",
-    "ai_rag_info._http",
-    "ai_rag_info._sse",
-    "ai_rag_info._sync",
-    "ai_rag_info._version",
-]
-forbidden_modules = ["easyocr"]
-allow_indirect_imports = true
+name = "entrypoints.api, entrypoints.mcp_server only: fastapi"
+type = "protected"
+protected_modules = ["fastapi"]
+allowed_importers = ["src.entrypoints.api", "src.entrypoints.mcp_server"]
 
 [[tool.importlinter.contracts]]
-name = "elasticsearch is imported only by src.indexing"
-type = "forbidden"
-source_modules = [
-    "src.api",
-    "src.application",
-    "src.chat",
-    "src.chunking",
-    "src.cli",
-    "src.contracts",
-    "src.core.bootstrap",
-    "src.core.config",
-    "src.core.container",
-    "src.core.errors",
-    "src.core.kinds",
-    "src.core.logger",
-    "src.core.registry",
-    "src.core.specs",
-    "src.core.types",
-    "src.evaluation",
-    "src.ingestion",
-    "src.jobs",
-    "src.mcp_server",
-    "src.models",
-    "src.parsing",
-    "src.ports",
-    "src.retrieval",
-    "src.runtime",
-    "src.worker",
-    "ai_rag_info.embedded",
-    "ai_rag_info.extend",
-    "ai_rag_info.testing",
-    "ai_rag_info.client",
-    "ai_rag_info.errors",
-    "ai_rag_info.models",
-    "ai_rag_info._backend",
-    "ai_rag_info._compat",
-    "ai_rag_info._facade",
-    "ai_rag_info._http",
-    "ai_rag_info._sse",
-    "ai_rag_info._sync",
-    "ai_rag_info._version",
-]
-forbidden_modules = ["elasticsearch"]
-allow_indirect_imports = true
+name = "adapters.models only: langchain_core, langchain_openai"
+type = "protected"
+protected_modules = ["langchain_core", "langchain_openai"]
+allowed_importers = ["src.adapters.models"]
 
 [[tool.importlinter.contracts]]
-name = "fastapi is imported only by src.api, src.mcp_server"
-type = "forbidden"
-source_modules = [
-    "src.application",
-    "src.chat",
-    "src.chunking",
-    "src.cli",
-    "src.contracts",
-    "src.core.bootstrap",
-    "src.core.config",
-    "src.core.container",
-    "src.core.errors",
-    "src.core.kinds",
-    "src.core.logger",
-    "src.core.registry",
-    "src.core.specs",
-    "src.core.types",
-    "src.evaluation",
-    "src.indexing",
-    "src.ingestion",
-    "src.jobs",
-    "src.models",
-    "src.parsing",
-    "src.ports",
-    "src.retrieval",
-    "src.runtime",
-    "src.worker",
-    "ai_rag_info.embedded",
-    "ai_rag_info.extend",
-    "ai_rag_info.testing",
-    "ai_rag_info.client",
-    "ai_rag_info.errors",
-    "ai_rag_info.models",
-    "ai_rag_info._backend",
-    "ai_rag_info._compat",
-    "ai_rag_info._facade",
-    "ai_rag_info._http",
-    "ai_rag_info._sse",
-    "ai_rag_info._sync",
-    "ai_rag_info._version",
-]
-forbidden_modules = ["fastapi"]
-allow_indirect_imports = true
+name = "adapters.chunking only: langchain_text_splitters, sklearn"
+type = "protected"
+protected_modules = ["langchain_text_splitters", "sklearn"]
+allowed_importers = ["src.adapters.chunking"]
 
 [[tool.importlinter.contracts]]
-name = "langchain_core is imported only by src.models"
-type = "forbidden"
-source_modules = [
-    "src.api",
-    "src.application",
-    "src.chat",
-    "src.chunking",
-    "src.cli",
-    "src.contracts",
-    "src.core.bootstrap",
-    "src.core.config",
-    "src.core.container",
-    "src.core.errors",
-    "src.core.kinds",
-    "src.core.logger",
-    "src.core.registry",
-    "src.core.specs",
-    "src.core.types",
-    "src.evaluation",
-    "src.indexing",
-    "src.ingestion",
-    "src.jobs",
-    "src.mcp_server",
-    "src.parsing",
-    "src.ports",
-    "src.retrieval",
-    "src.runtime",
-    "src.worker",
-    "ai_rag_info.embedded",
-    "ai_rag_info.extend",
-    "ai_rag_info.testing",
-    "ai_rag_info.client",
-    "ai_rag_info.errors",
-    "ai_rag_info.models",
-    "ai_rag_info._backend",
-    "ai_rag_info._compat",
-    "ai_rag_info._facade",
-    "ai_rag_info._http",
-    "ai_rag_info._sse",
-    "ai_rag_info._sync",
-    "ai_rag_info._version",
-]
-forbidden_modules = ["langchain_core"]
-allow_indirect_imports = true
+name = "entrypoints.mcp_server, adapters.mcp_client only: mcp"
+type = "protected"
+protected_modules = ["mcp"]
+allowed_importers = ["src.entrypoints.mcp_server", "src.adapters.mcp_client"]
 
 [[tool.importlinter.contracts]]
-name = "langchain_openai is imported only by src.models"
-type = "forbidden"
-source_modules = [
-    "src.api",
-    "src.application",
-    "src.chat",
-    "src.chunking",
-    "src.cli",
-    "src.contracts",
-    "src.core.bootstrap",
-    "src.core.config",
-    "src.core.container",
-    "src.core.errors",
-    "src.core.kinds",
-    "src.core.logger",
-    "src.core.registry",
-    "src.core.specs",
-    "src.core.types",
-    "src.evaluation",
-    "src.indexing",
-    "src.ingestion",
-    "src.jobs",
-    "src.mcp_server",
-    "src.parsing",
-    "src.ports",
-    "src.retrieval",
-    "src.runtime",
-    "src.worker",
-    "ai_rag_info.embedded",
-    "ai_rag_info.extend",
-    "ai_rag_info.testing",
-    "ai_rag_info.client",
-    "ai_rag_info.errors",
-    "ai_rag_info.models",
-    "ai_rag_info._backend",
-    "ai_rag_info._compat",
-    "ai_rag_info._facade",
-    "ai_rag_info._http",
-    "ai_rag_info._sse",
-    "ai_rag_info._sync",
-    "ai_rag_info._version",
-]
-forbidden_modules = ["langchain_openai"]
-allow_indirect_imports = true
+name = "entrypoints.api, adapters.runtime, entrypoints.worker only: prometheus_client"
+type = "protected"
+protected_modules = ["prometheus_client"]
+allowed_importers = ["src.entrypoints.api", "src.adapters.runtime", "src.entrypoints.worker"]
 
 [[tool.importlinter.contracts]]
-name = "langchain_text_splitters is imported only by src.chunking"
-type = "forbidden"
-source_modules = [
-    "src.api",
-    "src.application",
-    "src.chat",
-    "src.cli",
-    "src.contracts",
-    "src.core.bootstrap",
-    "src.core.config",
-    "src.core.container",
-    "src.core.errors",
-    "src.core.kinds",
-    "src.core.logger",
-    "src.core.registry",
-    "src.core.specs",
-    "src.core.types",
-    "src.evaluation",
-    "src.indexing",
-    "src.ingestion",
-    "src.jobs",
-    "src.mcp_server",
-    "src.models",
-    "src.parsing",
-    "src.ports",
-    "src.retrieval",
-    "src.runtime",
-    "src.worker",
-    "ai_rag_info.embedded",
-    "ai_rag_info.extend",
-    "ai_rag_info.testing",
-    "ai_rag_info.client",
-    "ai_rag_info.errors",
-    "ai_rag_info.models",
-    "ai_rag_info._backend",
-    "ai_rag_info._compat",
-    "ai_rag_info._facade",
-    "ai_rag_info._http",
-    "ai_rag_info._sse",
-    "ai_rag_info._sync",
-    "ai_rag_info._version",
-]
-forbidden_modules = ["langchain_text_splitters"]
-allow_indirect_imports = true
+name = "core.config only: pydantic_settings"
+type = "protected"
+protected_modules = ["pydantic_settings"]
+allowed_importers = ["src.core.config"]
 
 [[tool.importlinter.contracts]]
-name = "mcp is imported only by src.mcp_server"
-type = "forbidden"
-source_modules = [
-    "src.api",
-    "src.application",
-    "src.chat",
-    "src.chunking",
-    "src.cli",
-    "src.contracts",
-    "src.core.bootstrap",
-    "src.core.config",
-    "src.core.container",
-    "src.core.errors",
-    "src.core.kinds",
-    "src.core.logger",
-    "src.core.registry",
-    "src.core.specs",
-    "src.core.types",
-    "src.evaluation",
-    "src.indexing",
-    "src.ingestion",
-    "src.jobs",
-    "src.models",
-    "src.parsing",
-    "src.ports",
-    "src.retrieval",
-    "src.runtime",
-    "src.worker",
-    "ai_rag_info.embedded",
-    "ai_rag_info.extend",
-    "ai_rag_info.testing",
-    "ai_rag_info.client",
-    "ai_rag_info.errors",
-    "ai_rag_info.models",
-    "ai_rag_info._backend",
-    "ai_rag_info._compat",
-    "ai_rag_info._facade",
-    "ai_rag_info._http",
-    "ai_rag_info._sse",
-    "ai_rag_info._sync",
-    "ai_rag_info._version",
-]
-forbidden_modules = ["mcp"]
-allow_indirect_imports = true
+name = "services.chat, adapters.jobs, adapters.runtime only: redis"
+type = "protected"
+protected_modules = ["redis"]
+allowed_importers = ["src.services.chat", "src.adapters.jobs", "src.adapters.runtime"]
 
 [[tool.importlinter.contracts]]
-name = "numpy is imported only by src.parsing"
-type = "forbidden"
-source_modules = [
-    "src.api",
-    "src.application",
-    "src.chat",
-    "src.chunking",
-    "src.cli",
-    "src.contracts",
-    "src.core.bootstrap",
-    "src.core.config",
-    "src.core.container",
-    "src.core.errors",
-    "src.core.kinds",
-    "src.core.logger",
-    "src.core.registry",
-    "src.core.specs",
-    "src.core.types",
-    "src.evaluation",
-    "src.indexing",
-    "src.ingestion",
-    "src.jobs",
-    "src.mcp_server",
-    "src.models",
-    "src.ports",
-    "src.retrieval",
-    "src.runtime",
-    "src.worker",
-    "ai_rag_info.embedded",
-    "ai_rag_info.extend",
-    "ai_rag_info.testing",
-    "ai_rag_info.client",
-    "ai_rag_info.errors",
-    "ai_rag_info.models",
-    "ai_rag_info._backend",
-    "ai_rag_info._compat",
-    "ai_rag_info._facade",
-    "ai_rag_info._http",
-    "ai_rag_info._sse",
-    "ai_rag_info._sync",
-    "ai_rag_info._version",
-]
-forbidden_modules = ["numpy"]
-allow_indirect_imports = true
+name = "entrypoints.api only: starlette, uvicorn"
+type = "protected"
+protected_modules = ["starlette", "uvicorn"]
+allowed_importers = ["src.entrypoints.api"]
 
 [[tool.importlinter.contracts]]
-name = "openpyxl is imported only by src.parsing"
-type = "forbidden"
-source_modules = [
-    "src.api",
-    "src.application",
-    "src.chat",
-    "src.chunking",
-    "src.cli",
-    "src.contracts",
-    "src.core.bootstrap",
-    "src.core.config",
-    "src.core.container",
-    "src.core.errors",
-    "src.core.kinds",
-    "src.core.logger",
-    "src.core.registry",
-    "src.core.specs",
-    "src.core.types",
-    "src.evaluation",
-    "src.indexing",
-    "src.ingestion",
-    "src.jobs",
-    "src.mcp_server",
-    "src.models",
-    "src.ports",
-    "src.retrieval",
-    "src.runtime",
-    "src.worker",
-    "ai_rag_info.embedded",
-    "ai_rag_info.extend",
-    "ai_rag_info.testing",
-    "ai_rag_info.client",
-    "ai_rag_info.errors",
-    "ai_rag_info.models",
-    "ai_rag_info._backend",
-    "ai_rag_info._compat",
-    "ai_rag_info._facade",
-    "ai_rag_info._http",
-    "ai_rag_info._sse",
-    "ai_rag_info._sync",
-    "ai_rag_info._version",
-]
-forbidden_modules = ["openpyxl"]
-allow_indirect_imports = true
+name = "entrypoints.cli only: typer"
+type = "protected"
+protected_modules = ["typer"]
+allowed_importers = ["src.entrypoints.cli"]
 
 [[tool.importlinter.contracts]]
-name = "prometheus_client is imported only by src.api, src.runtime, src.worker"
-type = "forbidden"
-source_modules = [
-    "src.application",
-    "src.chat",
-    "src.chunking",
-    "src.cli",
-    "src.contracts",
-    "src.core.bootstrap",
-    "src.core.config",
-    "src.core.container",
-    "src.core.errors",
-    "src.core.kinds",
-    "src.core.logger",
-    "src.core.registry",
-    "src.core.specs",
-    "src.core.types",
-    "src.evaluation",
-    "src.indexing",
-    "src.ingestion",
-    "src.jobs",
-    "src.mcp_server",
-    "src.models",
-    "src.parsing",
-    "src.ports",
-    "src.retrieval",
-    "ai_rag_info.embedded",
-    "ai_rag_info.extend",
-    "ai_rag_info.testing",
-    "ai_rag_info.client",
-    "ai_rag_info.errors",
-    "ai_rag_info.models",
-    "ai_rag_info._backend",
-    "ai_rag_info._compat",
-    "ai_rag_info._facade",
-    "ai_rag_info._http",
-    "ai_rag_info._sse",
-    "ai_rag_info._sync",
-    "ai_rag_info._version",
-]
-forbidden_modules = ["prometheus_client"]
-allow_indirect_imports = true
-
-[[tool.importlinter.contracts]]
-name = "pydantic_settings is imported only by src.core.config"
-type = "forbidden"
-source_modules = [
-    "src.api",
-    "src.application",
-    "src.chat",
-    "src.chunking",
-    "src.cli",
-    "src.contracts",
-    "src.core.bootstrap",
-    "src.core.container",
-    "src.core.errors",
-    "src.core.kinds",
-    "src.core.logger",
-    "src.core.registry",
-    "src.core.specs",
-    "src.core.types",
-    "src.evaluation",
-    "src.indexing",
-    "src.ingestion",
-    "src.jobs",
-    "src.mcp_server",
-    "src.models",
-    "src.parsing",
-    "src.ports",
-    "src.retrieval",
-    "src.runtime",
-    "src.worker",
-    "ai_rag_info.embedded",
-    "ai_rag_info.extend",
-    "ai_rag_info.testing",
-    "ai_rag_info.client",
-    "ai_rag_info.errors",
-    "ai_rag_info.models",
-    "ai_rag_info._backend",
-    "ai_rag_info._compat",
-    "ai_rag_info._facade",
-    "ai_rag_info._http",
-    "ai_rag_info._sse",
-    "ai_rag_info._sync",
-    "ai_rag_info._version",
-]
-forbidden_modules = ["pydantic_settings"]
-allow_indirect_imports = true
-
-[[tool.importlinter.contracts]]
-name = "pymupdf is imported only by src.parsing"
-type = "forbidden"
-source_modules = [
-    "src.api",
-    "src.application",
-    "src.chat",
-    "src.chunking",
-    "src.cli",
-    "src.contracts",
-    "src.core.bootstrap",
-    "src.core.config",
-    "src.core.container",
-    "src.core.errors",
-    "src.core.kinds",
-    "src.core.logger",
-    "src.core.registry",
-    "src.core.specs",
-    "src.core.types",
-    "src.evaluation",
-    "src.indexing",
-    "src.ingestion",
-    "src.jobs",
-    "src.mcp_server",
-    "src.models",
-    "src.ports",
-    "src.retrieval",
-    "src.runtime",
-    "src.worker",
-    "ai_rag_info.embedded",
-    "ai_rag_info.extend",
-    "ai_rag_info.testing",
-    "ai_rag_info.client",
-    "ai_rag_info.errors",
-    "ai_rag_info.models",
-    "ai_rag_info._backend",
-    "ai_rag_info._compat",
-    "ai_rag_info._facade",
-    "ai_rag_info._http",
-    "ai_rag_info._sse",
-    "ai_rag_info._sync",
-    "ai_rag_info._version",
-]
-forbidden_modules = ["pymupdf"]
-allow_indirect_imports = true
-
-[[tool.importlinter.contracts]]
-name = "redis is imported only by src.chat, src.jobs, src.runtime"
-type = "forbidden"
-source_modules = [
-    "src.api",
-    "src.application",
-    "src.chunking",
-    "src.cli",
-    "src.contracts",
-    "src.core.bootstrap",
-    "src.core.config",
-    "src.core.container",
-    "src.core.errors",
-    "src.core.kinds",
-    "src.core.logger",
-    "src.core.registry",
-    "src.core.specs",
-    "src.core.types",
-    "src.evaluation",
-    "src.indexing",
-    "src.ingestion",
-    "src.mcp_server",
-    "src.models",
-    "src.parsing",
-    "src.ports",
-    "src.retrieval",
-    "src.worker",
-    "ai_rag_info.embedded",
-    "ai_rag_info.extend",
-    "ai_rag_info.testing",
-    "ai_rag_info.client",
-    "ai_rag_info.errors",
-    "ai_rag_info.models",
-    "ai_rag_info._backend",
-    "ai_rag_info._compat",
-    "ai_rag_info._facade",
-    "ai_rag_info._http",
-    "ai_rag_info._sse",
-    "ai_rag_info._sync",
-    "ai_rag_info._version",
-]
-forbidden_modules = ["redis"]
-allow_indirect_imports = true
-
-[[tool.importlinter.contracts]]
-name = "sklearn is imported only by src.chunking"
-type = "forbidden"
-source_modules = [
-    "src.api",
-    "src.application",
-    "src.chat",
-    "src.cli",
-    "src.contracts",
-    "src.core.bootstrap",
-    "src.core.config",
-    "src.core.container",
-    "src.core.errors",
-    "src.core.kinds",
-    "src.core.logger",
-    "src.core.registry",
-    "src.core.specs",
-    "src.core.types",
-    "src.evaluation",
-    "src.indexing",
-    "src.ingestion",
-    "src.jobs",
-    "src.mcp_server",
-    "src.models",
-    "src.parsing",
-    "src.ports",
-    "src.retrieval",
-    "src.runtime",
-    "src.worker",
-    "ai_rag_info.embedded",
-    "ai_rag_info.extend",
-    "ai_rag_info.testing",
-    "ai_rag_info.client",
-    "ai_rag_info.errors",
-    "ai_rag_info.models",
-    "ai_rag_info._backend",
-    "ai_rag_info._compat",
-    "ai_rag_info._facade",
-    "ai_rag_info._http",
-    "ai_rag_info._sse",
-    "ai_rag_info._sync",
-    "ai_rag_info._version",
-]
-forbidden_modules = ["sklearn"]
-allow_indirect_imports = true
-
-[[tool.importlinter.contracts]]
-name = "starlette is imported only by src.api"
-type = "forbidden"
-source_modules = [
-    "src.application",
-    "src.chat",
-    "src.chunking",
-    "src.cli",
-    "src.contracts",
-    "src.core.bootstrap",
-    "src.core.config",
-    "src.core.container",
-    "src.core.errors",
-    "src.core.kinds",
-    "src.core.logger",
-    "src.core.registry",
-    "src.core.specs",
-    "src.core.types",
-    "src.evaluation",
-    "src.indexing",
-    "src.ingestion",
-    "src.jobs",
-    "src.mcp_server",
-    "src.models",
-    "src.parsing",
-    "src.ports",
-    "src.retrieval",
-    "src.runtime",
-    "src.worker",
-    "ai_rag_info.embedded",
-    "ai_rag_info.extend",
-    "ai_rag_info.testing",
-    "ai_rag_info.client",
-    "ai_rag_info.errors",
-    "ai_rag_info.models",
-    "ai_rag_info._backend",
-    "ai_rag_info._compat",
-    "ai_rag_info._facade",
-    "ai_rag_info._http",
-    "ai_rag_info._sse",
-    "ai_rag_info._sync",
-    "ai_rag_info._version",
-]
-forbidden_modules = ["starlette"]
-allow_indirect_imports = true
-
-[[tool.importlinter.contracts]]
-name = "torch is imported only by src.parsing"
-type = "forbidden"
-source_modules = [
-    "src.api",
-    "src.application",
-    "src.chat",
-    "src.chunking",
-    "src.cli",
-    "src.contracts",
-    "src.core.bootstrap",
-    "src.core.config",
-    "src.core.container",
-    "src.core.errors",
-    "src.core.kinds",
-    "src.core.logger",
-    "src.core.registry",
-    "src.core.specs",
-    "src.core.types",
-    "src.evaluation",
-    "src.indexing",
-    "src.ingestion",
-    "src.jobs",
-    "src.mcp_server",
-    "src.models",
-    "src.ports",
-    "src.retrieval",
-    "src.runtime",
-    "src.worker",
-    "ai_rag_info.embedded",
-    "ai_rag_info.extend",
-    "ai_rag_info.testing",
-    "ai_rag_info.client",
-    "ai_rag_info.errors",
-    "ai_rag_info.models",
-    "ai_rag_info._backend",
-    "ai_rag_info._compat",
-    "ai_rag_info._facade",
-    "ai_rag_info._http",
-    "ai_rag_info._sse",
-    "ai_rag_info._sync",
-    "ai_rag_info._version",
-]
-forbidden_modules = ["torch"]
-allow_indirect_imports = true
-
-[[tool.importlinter.contracts]]
-name = "typer is imported only by src.cli"
-type = "forbidden"
-source_modules = [
-    "src.api",
-    "src.application",
-    "src.chat",
-    "src.chunking",
-    "src.contracts",
-    "src.core.bootstrap",
-    "src.core.config",
-    "src.core.container",
-    "src.core.errors",
-    "src.core.kinds",
-    "src.core.logger",
-    "src.core.registry",
-    "src.core.specs",
-    "src.core.types",
-    "src.evaluation",
-    "src.indexing",
-    "src.ingestion",
-    "src.jobs",
-    "src.mcp_server",
-    "src.models",
-    "src.parsing",
-    "src.ports",
-    "src.retrieval",
-    "src.runtime",
-    "src.worker",
-    "ai_rag_info.embedded",
-    "ai_rag_info.extend",
-    "ai_rag_info.testing",
-    "ai_rag_info.client",
-    "ai_rag_info.errors",
-    "ai_rag_info.models",
-    "ai_rag_info._backend",
-    "ai_rag_info._compat",
-    "ai_rag_info._facade",
-    "ai_rag_info._http",
-    "ai_rag_info._sse",
-    "ai_rag_info._sync",
-    "ai_rag_info._version",
-]
-forbidden_modules = ["typer"]
-allow_indirect_imports = true
-
-[[tool.importlinter.contracts]]
-name = "uvicorn is imported only by src.api"
-type = "forbidden"
-source_modules = [
-    "src.application",
-    "src.chat",
-    "src.chunking",
-    "src.cli",
-    "src.contracts",
-    "src.core.bootstrap",
-    "src.core.config",
-    "src.core.container",
-    "src.core.errors",
-    "src.core.kinds",
-    "src.core.logger",
-    "src.core.registry",
-    "src.core.specs",
-    "src.core.types",
-    "src.evaluation",
-    "src.indexing",
-    "src.ingestion",
-    "src.jobs",
-    "src.mcp_server",
-    "src.models",
-    "src.parsing",
-    "src.ports",
-    "src.retrieval",
-    "src.runtime",
-    "src.worker",
-    "ai_rag_info.embedded",
-    "ai_rag_info.extend",
-    "ai_rag_info.testing",
-    "ai_rag_info.client",
-    "ai_rag_info.errors",
-    "ai_rag_info.models",
-    "ai_rag_info._backend",
-    "ai_rag_info._compat",
-    "ai_rag_info._facade",
-    "ai_rag_info._http",
-    "ai_rag_info._sse",
-    "ai_rag_info._sync",
-    "ai_rag_info._version",
-]
-forbidden_modules = ["uvicorn"]
-allow_indirect_imports = true
-
-[[tool.importlinter.contracts]]
-name = "watchdog is imported only by src.ingestion"
-type = "forbidden"
-source_modules = [
-    "src.api",
-    "src.application",
-    "src.chat",
-    "src.chunking",
-    "src.cli",
-    "src.contracts",
-    "src.core.bootstrap",
-    "src.core.config",
-    "src.core.container",
-    "src.core.errors",
-    "src.core.kinds",
-    "src.core.logger",
-    "src.core.registry",
-    "src.core.specs",
-    "src.core.types",
-    "src.evaluation",
-    "src.indexing",
-    "src.jobs",
-    "src.mcp_server",
-    "src.models",
-    "src.parsing",
-    "src.ports",
-    "src.retrieval",
-    "src.runtime",
-    "src.worker",
-    "ai_rag_info.embedded",
-    "ai_rag_info.extend",
-    "ai_rag_info.testing",
-    "ai_rag_info.client",
-    "ai_rag_info.errors",
-    "ai_rag_info.models",
-    "ai_rag_info._backend",
-    "ai_rag_info._compat",
-    "ai_rag_info._facade",
-    "ai_rag_info._http",
-    "ai_rag_info._sse",
-    "ai_rag_info._sync",
-    "ai_rag_info._version",
-]
-forbidden_modules = ["watchdog"]
-allow_indirect_imports = true
-
-[[tool.importlinter.contracts]]
-name = "The thin client imports nothing of the engine, directly or indirectly"
-type = "forbidden"
-source_modules = [
-    "ai_rag_info.client",
-    "ai_rag_info.errors",
-    "ai_rag_info.models",
-    "ai_rag_info._backend",
-    "ai_rag_info._compat",
-    "ai_rag_info._facade",
-    "ai_rag_info._http",
-    "ai_rag_info._sse",
-    "ai_rag_info._sync",
-    "ai_rag_info._version",
-]
-forbidden_modules = [
-    "src.api",
-    "src.application",
-    "src.chat",
-    "src.chunking",
-    "src.cli",
-    "src.core.bootstrap",
-    "src.core.config",
-    "src.core.container",
-    "src.core.registry",
-    "src.core.specs",
-    "src.core.kinds",
-    "src.evaluation",
-    "src.indexing",
-    "src.ingestion",
-    "src.jobs",
-    "src.mcp_server",
-    "src.models",
-    "src.parsing",
-    "src.ports",
-    "src.retrieval",
-    "src.runtime",
-    "src.worker",
-    "cv2",
-    "docx",
-    "easyocr",
-    "elasticsearch",
-    "fastapi",
-    "langchain_core",
-    "langchain_openai",
-    "langchain_text_splitters",
-    "mcp",
-    "numpy",
-    "openpyxl",
-    "prometheus_client",
-    "pydantic_settings",
-    "pymupdf",
-    "redis",
-    "sklearn",
-    "starlette",
-    "torch",
-    "typer",
-    "uvicorn",
-    "watchdog",
-    "transformers",
-    "pandas",
-    "PIL",
-    "langdetect",
-    "tabulate",
-    "langchain_anthropic",
-    "langchain_google_genai",
-    "langchain_ollama",
-    "multipart",
-    "python_multipart",
-]
-
+name = "services.ingestion only: watchdog"
+type = "protected"
+protected_modules = ["watchdog"]
+allowed_importers = ["src.services.ingestion"]
 
 [[tool.importlinter.contracts]]
 name = "Domain values, ports and the wire contract depend on no framework or adapter"
@@ -1194,7 +196,7 @@ source_modules = [
     "src.core.errors",
     "src.core.kinds",
     "src.core.specs",
-    "src.core.registry",
+    "src.ports.registry",
     "src.ports",
     "src.contracts",
 ]
@@ -1226,73 +228,40 @@ forbidden_modules = [
     "httpx",
 ]
 
-
 [[tool.importlinter.contracts]]
-name = "HTTP routes translate: they reach the pipeline only through src.api.deps (-> RagService)"
+name = "HTTP routes translate: they reach the pipeline only through entrypoints.api.deps (-> RagService)"
 type = "forbidden"
-source_modules = ["src.api.routes"]
+source_modules = ["src.entrypoints.api.routes"]
 forbidden_modules = [
     "src.application",
-    "src.chat",
-    "src.chunking",
-    "src.core.bootstrap",
+    "src.services.chat",
+    "src.adapters.chunking",
+    "src.composition.bootstrap",
     "src.core.config",
-    "src.core.container",
-    "src.core.registry",
-    "src.evaluation",
-    "src.indexing",
-    "src.ingestion",
-    "src.jobs",
-    "src.models",
-    "src.parsing",
+    "src.composition.container",
+    "src.ports.registry",
+    "src.adapters.vector_stores",
+    "src.services.ingestion",
+    "src.adapters.jobs",
+    "src.adapters.models",
+    "src.adapters.parsing",
     "src.ports",
-    "src.retrieval",
-    "src.runtime",
+    "src.services.retrieval",
+    "src.adapters.runtime",
 ]
 allow_indirect_imports = true
-
-[tool.pytest.ini_options]
-asyncio_mode = "auto"
-asyncio_default_fixture_loop_scope = "function"
-testpaths = ["tests"]
-pythonpath = ["."]
-markers = [
-    "integration: needs a live Elasticsearch (see tests/conftest.py for the URLs)",
-    "needs_redis: additionally needs a live Redis",
-    "ocr: needs EasyOCR model weights (downloaded on first use)",
-    "packaging: builds the wheel and installs it into a clean virtualenv (slow; needs uv)",
-]
-addopts = "-ra"
 
 [tool.ruff]
 line-length = 110
 target-version = "py312"
-src = ["src", "tests"]
+src = ["src"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP", "SIM", "ASYNC", "RUF"]
 ignore = ["E501", "B008", "RUF012"]
-
-[tool.ruff.lint.per-file-ignores]
-"tests/*" = ["B", "SIM", "RUF", "ASYNC"]
-# `timeout` here is an HTTP request setting (passed to httpx), not an asyncio.timeout() scope
-"ai_rag_info/*" = ["ASYNC109"]
-# the engine-availability check must run before the engine imports, to give an install hint instead of a bare ModuleNotFoundError
-"ai_rag_info/embedded.py" = ["E402"]
 
 [tool.mypy]
 python_version = "3.12"
 ignore_missing_imports = true
 warn_unused_ignores = true
 check_untyped_defs = true
-
-# The public package is held to strict typing (docs/framework.md, section 6): its interface is the contract.
-[[tool.mypy.overrides]]
-module = "ai_rag_info.*"
-disallow_untyped_defs = true
-disallow_incomplete_defs = true
-disallow_untyped_calls = true
-disallow_any_generics = true
-no_implicit_reexport = true
-warn_return_any = true
-strict_equality = true

@@ -1,0 +1,1 @@
+"""Standalone ingestion worker process."""

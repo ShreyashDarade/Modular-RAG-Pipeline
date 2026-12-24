@@ -1,5 +1,5 @@
-"""Use cases. :class:`RagService` is the one place a use case is implemented; HTTP routes and the embedded
-SDK are thin adapters over it (see ``docs/framework.md``, section 4)."""
+"""Use cases. :class:`RagService` is the one place a use case is implemented; HTTP routes are
+thin adapters over it."""
 
 from src.application.service import IngestOutcome, RagService
 

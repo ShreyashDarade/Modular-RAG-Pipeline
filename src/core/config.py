@@ -13,7 +13,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal, Self
 
-from pydantic import Field, SecretStr, model_validator
+from pydantic import AliasChoices, Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from src.core.specs import (
@@ -21,13 +21,18 @@ from src.core.specs import (
     ChunkerSpec,
     CollectionSpec,
     EmbeddingModelSpec,
+    McpServerSpec,
+    ParsingSpec,
     RagConfig,
     RerankerSpec,
 )
+from src.core.types import ParsingStrategy, SearchMode
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+    model_config = SettingsConfigDict(
+        env_file=".env", env_file_encoding="utf-8", extra="ignore", populate_by_name=True
+    )
 
     # --- application -------------------------------------------------------------------------
     app_name: str = "OCR-rag"
@@ -38,6 +43,20 @@ class Settings(BaseSettings):
     #: Modules exposing ``register(registries)``; the plug-in hook for new parsers, providers, ...
     plugins: list[str] = Field(default_factory=list)
     rag_config: Path | None = None
+
+    # --- vector store ---------------------------------------------------------------------------
+    #: elasticsearch, qdrant, pgvector - or a plug-in's
+    vector_store: str = "elasticsearch"
+    #: auto, hnsw, int8_hnsw, bbq_hnsw, flat. ``auto`` is the store's recommended type.
+    vector_index_type: str = Field(
+        default="auto", validation_alias=AliasChoices("vector_index_type", "es_vector_index_type")
+    )
+    qdrant_url: str = ""
+    qdrant_api_key: SecretStr | None = None
+    #: Embedded Qdrant in this directory, without a server (one process only; for development).
+    qdrant_path: str = ""
+    pgvector_dsn: SecretStr = SecretStr("")
+    pgvector_pool_size: int = Field(default=10, gt=0)
 
     # --- Elasticsearch ------------------------------------------------------------------------
     es_cloud_id: str = ""
@@ -56,8 +75,6 @@ class Settings(BaseSettings):
     es_number_of_shards: int = Field(default=1, gt=0)
     es_number_of_replicas: int = Field(default=1, ge=0)
     es_refresh_interval: str = "5s"
-    #: dense_vector index type: int8_hnsw (8.12+), bbq_hnsw (8.18+/9.x, ~32x smaller), hnsw, ...
-    es_vector_index_type: str = "int8_hnsw"
     es_request_timeout: float = 60.0
     es_max_retries: int = 3
     es_connections_per_node: int = Field(default=32, gt=0)
@@ -67,6 +84,21 @@ class Settings(BaseSettings):
     es_bm25_fuzziness: str = "AUTO"
 
     # --- model providers (credentials; the models themselves live in RagConfig) ----------------
+    #: Provider and model of the default profile when RAG_CONFIG is not used. Empty: OPENAI_*.
+    llm_provider: str = ""
+    llm_model: str = ""
+    embedding_provider: str = ""
+    embedding_model: str = ""
+    embedding_dimensions: int | None = None
+    #: Let requests name any ``provider/model`` instead of only the configured profiles.
+    dynamic_models_enabled: bool = True
+    groq_api_key: SecretStr | None = None
+    mistral_api_key: SecretStr | None = None
+    deepseek_api_key: SecretStr | None = None
+    xai_api_key: SecretStr | None = None
+    together_api_key: SecretStr | None = None
+    openrouter_api_key: SecretStr | None = None
+    fireworks_api_key: SecretStr | None = None
     openai_api_key: SecretStr | None = None
     openai_base_url: str | None = None
     openai_model: str = "gpt-4o-mini"
@@ -88,16 +120,21 @@ class Settings(BaseSettings):
     embedding_cache_entries: int = Field(default=10_000, ge=0)
 
     # --- chunking (defaults for the synthesised "default" collection) --------------------------
+    chunker: str = "auto"
     chunk_size: int = Field(default=800, gt=0)
     chunk_overlap: int = Field(default=200, ge=0)
     min_chunk_size: int = Field(default=100, ge=0)
     keyword_top_k: int = Field(default=20, gt=0)
 
     # --- retrieval ----------------------------------------------------------------------------
+    retrieval_mode: SearchMode = "hybrid"
+    #: rrf (by rank) or weighted (by normalised score)
+    fusion: Literal["rrf", "weighted"] = "rrf"
+    query_expander: str = ""  # identity, llm, hyde, step_back; empty: QUERY_EXPANSION_ENABLED decides
     retriever_top_k: int = Field(default=10, gt=0)
     hybrid_alpha: float = Field(default=0.5, ge=0.0, le=1.0)
     #: Legacy switch: true selects the ``heuristic`` reranker. Off by default - on a public benchmark it
-    #: scored *below* no reranking at all (docs/evaluation.md); choose a reranker with RERANKER and measure it.
+    #: scored *below* no reranking at all (README, Evaluation); choose a reranker with RERANKER and measure it.
     rerank_enabled: bool = False
     rerank_top_k: int = Field(default=6, gt=0)
     #: Fused candidates (best first, across all query variants) handed to the reranker. A model-based
@@ -120,6 +157,13 @@ class Settings(BaseSettings):
     max_query_chars: int = Field(default=2000, gt=0)
 
     # --- chat ---------------------------------------------------------------------------------
+    prompt_style: str = "balanced"
+    #: Offer the tools of the configured MCP servers to the model unless a request says otherwise.
+    tools_enabled: bool = True
+    tool_max_steps: int = Field(default=5, gt=0, le=20)
+    tool_result_max_chars: int = Field(default=8000, gt=0)
+    #: MCP servers as JSON, when RAG_CONFIG is not used: {"name": {"url": "...", "token": "..."}}
+    mcp_servers: dict[str, McpServerSpec] = Field(default_factory=dict)
     chat_store: Literal["memory", "redis"] = "memory"
     chat_history_messages: int = Field(default=20, ge=0)
     #: Character budget for the history sent to the model; oldest turns are dropped first.
@@ -151,10 +195,17 @@ class Settings(BaseSettings):
     watch_data_dir: bool = False
     watch_debounce_seconds: float = 2.0
     pdf_extract_tables: bool = True
+    parsing_strategy: ParsingStrategy = "auto"
+    #: Embed each chunk together with its file name (and table summary): short chunks then carry context.
+    embed_context_header: bool = True
 
     # --- OCR ----------------------------------------------------------------------------------
     ocr_enabled: bool = True
-    ocr_engine: str = "easyocr"
+    ocr_engine: str = "easyocr"  # easyocr, tesseract, vision
+    tesseract_cmd: str = ""  # empty: `tesseract` on PATH
+    #: Used by the ``vision`` engine: any OpenAI-compatible provider and one of its vision models.
+    ocr_vision_provider: str = "openai"
+    ocr_vision_model: str = "gpt-4o-mini"
     ocr_gpu_enabled: bool = True
     ocr_model_dir: Path = Path("models")
     #: Fetch missing model weights on first use. Turn off in images that bake the weights in.
@@ -172,6 +223,8 @@ class Settings(BaseSettings):
     supported_ocr_languages: list[str] = Field(default_factory=lambda: ["en", "mr", "hi"])
 
     # --- API ----------------------------------------------------------------------------------
+    #: Clients must send one of these as `Authorization: Bearer <key>` or `X-API-Key`. Empty: no authentication.
+    api_keys: list[SecretStr] = Field(default_factory=list)
     host: str = "0.0.0.0"
     port: int = 8000
     web_concurrency: int = Field(default=1, gt=0)
@@ -232,6 +285,16 @@ class Settings(BaseSettings):
             )
         return self
 
+    @model_validator(mode="after")
+    def _llm_provider_names_a_model(self) -> Self:
+        for provider, model, name in (
+            (self.llm_provider, self.llm_model, "LLM"),
+            (self.embedding_provider, self.embedding_model, "EMBEDDING"),
+        ):
+            if provider not in ("", "openai") and not model:
+                raise ValueError(f"{name}_PROVIDER={provider} needs {name}_MODEL")
+        return self
+
     @property
     def search_settle_seconds(self) -> float:
         """How long after an ingest the new chunks may still be invisible to search (0: they are not)."""
@@ -281,11 +344,15 @@ def load_rag_config(settings: Settings) -> RagConfig:
     embedding model and one collection built from the classic environment variables."""
     if settings.rag_config is not None:
         return RagConfig.from_toml(settings.rag_config)
+    llm_provider = settings.llm_provider or "openai"
+    embedding_provider = settings.embedding_provider or "openai"
     return RagConfig(
         default_chat_model="default",
         default_collection="default",
         utility_model="default",
-        query_expander="llm" if settings.query_expansion_enabled else "identity",
+        query_expander=settings.query_expander or ("llm" if settings.query_expansion_enabled else "identity"),
+        prompt_style=settings.prompt_style,
+        mcp_servers=settings.mcp_servers,
         reranker="default" if settings.reranker and settings.reranker_model else _legacy_reranker(settings),
         reranker_models=(
             {
@@ -300,19 +367,19 @@ def load_rag_config(settings: Settings) -> RagConfig:
         ),
         chat_models={
             "default": ChatModelSpec(
-                provider="openai",
-                model=settings.openai_model,
+                provider=llm_provider,
+                model=settings.llm_model or settings.openai_model,
                 temperature=0.1,
                 max_tokens=2048,
-                base_url=settings.openai_base_url,
+                base_url=settings.openai_base_url if llm_provider == "openai" else None,
             )
         },
         embedding_models={
             "default": EmbeddingModelSpec(
-                provider="openai",
-                model=settings.openai_embedding_model,
-                dimensions=settings.openai_embedding_dimensions,
-                base_url=settings.openai_base_url,
+                provider=embedding_provider,
+                model=settings.embedding_model or settings.openai_embedding_model,
+                dimensions=settings.embedding_dimensions or settings.openai_embedding_dimensions,
+                base_url=settings.openai_base_url if embedding_provider == "openai" else None,
             )
         },
         collections={
@@ -321,7 +388,9 @@ def load_rag_config(settings: Settings) -> RagConfig:
                 description="Default collection",
                 embedding_model="default",
                 data_subdir="",
+                parsing=ParsingSpec(strategy=settings.parsing_strategy),
                 chunker=ChunkerSpec(
+                    name=settings.chunker,
                     chunk_size=settings.chunk_size,
                     chunk_overlap=settings.chunk_overlap,
                     min_chunk_size=settings.min_chunk_size,

@@ -29,17 +29,20 @@ anyio==4.15.1
     #   watchfiles
 ast-serialize==0.12.1
     # via mypy
+asyncpg==0.32.0
+    # via ai-rag-info (pyproject.toml)
 attrs==26.1.0
     # via
     #   aiohttp
     #   jsonschema
     #   referencing
-certifi==2026.7.22
+certifi==2026.11.20
     # via
     #   elastic-transport
     #   httpcore
     #   httpx
     #   langchain-openai
+    #   qdrant-client
     #   requests
 cffi==2.1.1 ; platform_python_implementation != 'PyPy'
     # via cryptography
@@ -52,10 +55,8 @@ click==8.5.0
     #   uvicorn
 cloudpickle==3.1.2
     # via joblib
-colorama==0.4.6
+colorama==0.4.6 ; sys_platform == 'win32'
     # via
-    #   griffecli
-    #   pytest
     #   tqdm
     #   typer
 cryptography==50.0.2
@@ -82,8 +83,6 @@ elasticsearch==9.5.1
     # via ai-rag-info (pyproject.toml)
 et-xmlfile==2.0.0
     # via openpyxl
-fakeredis==2.39.0
-    # via ai-rag-info (pyproject.toml)
 fastapi==0.142.2
     # via ai-rag-info (pyproject.toml)
 filelock==4.0.10
@@ -104,25 +103,23 @@ google-auth==2.59.1
     # via google-genai
 google-genai==2.28.0
     # via langchain-google-genai
-griffe==2.3.0
-    # via ai-rag-info (pyproject.toml)
-griffecli==2.3.0
-    # via griffe
-griffelib==2.3.0
-    # via
-    #   griffe
-    #   griffecli
 grimp==3.17
     # via import-linter
+grpcio==1.86.1
+    # via qdrant-client
 h11==0.16.0
     # via
     #   httpcore
     #   httpcore2
     #   uvicorn
+h2==4.4.1
+    # via httpx
 hf-xet==1.6.0 ; platform_machine == 'AMD64' or platform_machine == 'aarch64' or platform_machine == 'amd64' or platform_machine == 'arm64' or platform_machine == 'x86_64'
     # via huggingface-hub
 hiredis==3.4.2
     # via redis
+hpack==4.2.0
+    # via h2
 httpcore==1.0.9
     # via httpx
 httpcore2==2.13.1 ; sys_platform != 'emscripten'
@@ -136,6 +133,7 @@ httpx==0.28.1
     #   huggingface-hub
     #   langchain-core
     #   ollama
+    #   qdrant-client
 httpx2==2.13.1
     # via
     #   anthropic
@@ -148,6 +146,8 @@ huggingface-hub==1.33.0
     # via
     #   tokenizers
     #   transformers
+hyperframe==6.2.1
+    # via h2
 idna==3.20
     # via
     #   anyio
@@ -159,8 +159,6 @@ imageio==2.38.0
     # via scikit-image
 import-linter==2.15
     # via ai-rag-info (pyproject.toml)
-iniconfig==2.3.0
-    # via pytest
 jinja2==3.1.6
     # via torch
 jiter==0.17.0
@@ -242,6 +240,7 @@ numpy==2.5.3
     #   imageio
     #   opencv-python-headless
     #   pandas
+    #   qdrant-client
     #   scikit-image
     #   scikit-learn
     #   scipy
@@ -312,7 +311,7 @@ packaging==26.3
     #   langchain-core
     #   langsmith
     #   lazy-loader
-    #   pytest
+    #   pytesseract
     #   scikit-image
     #   transformers
 pandas==3.0.6
@@ -324,18 +323,19 @@ pillow==12.3.0
     #   ai-rag-info (pyproject.toml)
     #   easyocr
     #   imageio
+    #   pytesseract
     #   scikit-image
     #   torchvision
-pluggy==1.6.0
-    # via pytest
+portalocker==4.5.0
+    # via qdrant-client
 prometheus-client==0.26.0
     # via ai-rag-info (pyproject.toml)
 propcache==0.5.4
     # via
     #   aiohttp
     #   yarl
-psutil==7.2.2
-    # via ai-rag-info (pyproject.toml)
+protobuf==7.37.1
+    # via qdrant-client
 pyasn1==0.6.4
     # via pyasn1-modules
 pyasn1-modules==0.4.2
@@ -359,23 +359,18 @@ pydantic==2.13.5
     #   ollama
     #   openai
     #   pydantic-settings
+    #   qdrant-client
 pydantic-core==2.46.5
     # via pydantic
 pydantic-settings==2.15.0
     # via ai-rag-info (pyproject.toml)
 pygments==2.21.0
-    # via
-    #   pytest
-    #   rich
+    # via rich
 pyjwt==2.15.1
     # via mcp
 pymupdf==1.28.2
     # via ai-rag-info (pyproject.toml)
-pytest==9.1.1
-    # via
-    #   ai-rag-info (pyproject.toml)
-    #   pytest-asyncio
-pytest-asyncio==1.4.0
+pytesseract==0.3.13
     # via ai-rag-info (pyproject.toml)
 python-bidi==0.6.11
     # via easyocr
@@ -402,10 +397,10 @@ pyyaml==6.0.3
     #   langchain-core
     #   transformers
     #   uvicorn
+qdrant-client==1.21.0
+    # via ai-rag-info (pyproject.toml)
 redis==8.1.0
-    # via
-    #   ai-rag-info (pyproject.toml)
-    #   fakeredis
+    # via ai-rag-info (pyproject.toml)
 referencing==0.37.0
     # via
     #   jsonschema
@@ -462,8 +457,6 @@ sniffio==1.3.1
     #   google-genai
     #   langsmith
     #   openai
-sortedcontainers==2.4.0
-    # via fakeredis
 sse-starlette==3.5.0
     # via mcp
 starlette==1.7.0
@@ -519,6 +512,7 @@ typing-extensions==4.16.0
     #   elasticsearch
     #   fastapi
     #   google-genai
+    #   grpcio
     #   httpx2
     #   huggingface-hub
     #   import-linter
@@ -532,7 +526,6 @@ typing-extensions==4.16.0
     #   opentelemetry-api
     #   pydantic
     #   pydantic-core
-    #   pytest-asyncio
     #   python-docx
     #   referencing
     #   starlette
@@ -549,6 +542,7 @@ tzdata==2026.5 ; sys_platform == 'emscripten' or sys_platform == 'win32'
 urllib3==2.8.0
     # via
     #   elastic-transport
+    #   qdrant-client
     #   requests
 uuid-utils==0.17.1
     # via

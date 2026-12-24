@@ -1,16 +1,16 @@
-"""Request and response models of the ``/api/v1`` REST API (and of the SDK).
+"""Request and response models of the ``/api/v1`` REST API.
 
 Responses are read tolerantly by clients (unknown fields are ignored) but validated strictly (required fields
-and types), so a newer server never breaks an older SDK and a malformed response is never accepted quietly.
+and types), so a newer server never breaks an older client and a malformed response is never accepted quietly.
 """
 
 from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, SecretStr
 
-from src.core.types import ContentKind
+from src.core.types import ContentKind, ParsingStrategy, SearchMode
 
 
 class _Scoped(BaseModel):
@@ -23,21 +23,38 @@ class _Scoped(BaseModel):
         default=None, description="Restrict to text, table and/or image content"
     )
     sources: list[str] | None = Field(default=None, description="Restrict to these documents (source paths)")
+    mode: SearchMode | None = Field(default=None, description="hybrid, vector or keyword search")
+    top_k: int | None = Field(default=None, ge=1, le=100, description="How many chunks to return")
+
+
+class _Generated(BaseModel):
+    """How the answer is written. Omit everything for the configured defaults."""
+
+    model: str | None = Field(
+        default=None,
+        description="A configured profile (GET /api/v1/models) or `provider/model`, e.g. `groq/llama-3.3-70b-versatile`",
+    )
+    api_key: SecretStr | None = Field(
+        default=None,
+        description="Your own key for `provider/model`; used for this request only, never stored",
+    )
+    style: str | None = Field(default=None, description="Answer style (GET /api/v1/options)")
+    use_tools: bool | None = Field(
+        default=None, description="Let the model call tools of the connected MCP servers"
+    )
 
 
 class RetrieveRequest(_Scoped):
     query: str = Field(min_length=1, max_length=20000)
 
 
-class AskRequest(_Scoped):
+class AskRequest(_Scoped, _Generated):
     query: str = Field(min_length=1, max_length=20000)
-    model: str | None = Field(default=None, description="Named chat model (see GET /api/v1/models)")
 
 
-class ChatRequest(_Scoped):
+class ChatRequest(_Scoped, _Generated):
     message: str = Field(min_length=1, max_length=20000)
     conversation_id: str | None = Field(default=None, description="Omit to start a new conversation")
-    model: str | None = None
 
 
 class RetrievedChunk(BaseModel):
@@ -61,12 +78,20 @@ class ContextChunk(RetrievedChunk):
     rank: int
 
 
+class ToolUseInfo(BaseModel):
+    name: str
+    arguments: dict[str, Any]
+    ok: bool
+    result: str
+
+
 class AskResponse(BaseModel):
     query: str
     expanded_queries: list[str]
     answer: str
     model: str
     context: list[ContextChunk]
+    tool_calls: list[ToolUseInfo] = Field(default_factory=list)
 
 
 class ChatResponse(BaseModel):
@@ -75,6 +100,7 @@ class ChatResponse(BaseModel):
     standalone_query: str
     model: str
     context: list[ContextChunk]
+    tool_calls: list[ToolUseInfo] = Field(default_factory=list)
 
 
 class ConversationMessage(BaseModel):
@@ -97,7 +123,7 @@ class IngestResponse(BaseModel):
     reindexed: bool = True
     job_id: str
     status: Literal["queued", "running", "succeeded", "failed"]
-    #: Where to poll the job over HTTP; absent when the engine runs in-process (use ``jobs.get``).
+    #: Where to poll the job over HTTP; absent when the engine runs in-process.
     status_url: str | None = None
     document_id: str | None = None
     total_pages: int | None = None
@@ -126,6 +152,8 @@ class CollectionInfo(BaseModel):
     parsers: list[str] | None
     indices: dict[str, str]
     default: bool
+    chunker: str
+    parsing: ParsingStrategy
 
 
 class ModelInfo(BaseModel):
@@ -141,12 +169,70 @@ class ModelsResponse(BaseModel):
     embedding: list[ModelInfo]
 
 
+class ProviderInfo(BaseModel):
+    name: str
+    label: str
+    #: The server has a key for it (or it needs none). Otherwise send ``api_key`` with the request.
+    configured: bool
+    chat: bool
+    embeddings: bool
+    key_variable: str | None
+
+
+class ProviderModelsRequest(BaseModel):
+    api_key: SecretStr | None = Field(default=None, description="Omit to use the server's key; never stored")
+
+
+class ProviderModel(BaseModel):
+    #: Pass this as ``model`` to /ask and /chat.
+    ref: str
+    id: str
+    kind: Literal["chat", "embedding", "other"]
+
+
+class ProviderModelsResponse(BaseModel):
+    provider: str
+    models: list[ProviderModel]
+
+
+class ToolInfo(BaseModel):
+    name: str
+    description: str
+
+
+class ToolServerInfo(BaseModel):
+    name: str
+    transport: str
+    connected: bool
+    tools: list[ToolInfo]
+    error: str | None = None
+
+
+class OptionsResponse(BaseModel):
+    """Every name that can be chosen in a request or in the configuration of this deployment."""
+
+    chat_providers: list[str]
+    embedding_providers: list[str]
+    vector_stores: list[str]
+    vector_index_types: list[str]
+    chunkers: list[str]
+    parsers: list[str]
+    parsing_strategies: list[str]
+    ocr_engines: list[str]
+    retrieval_modes: list[str]
+    query_expanders: list[str]
+    rerankers: list[str]
+    prompt_styles: list[str]
+
+
 class DocumentInfo(BaseModel):
     source: str
     collection: str
     document_id: str
     file_checksum: str
     parser: str
+    chunker: str = ""
+    parsing: str = ""
     kinds: list[str]
     text_chunks: int
     table_chunks: int
@@ -181,6 +267,10 @@ class ChatStartEvent(BaseModel):
     context: list[ContextChunk]
 
 
+class ChatToolEvent(ToolUseInfo):
+    """The model called a tool; more may follow before the answer."""
+
+
 class ChatDeltaEvent(BaseModel):
     text: str
 
@@ -189,9 +279,10 @@ class ChatEndEvent(BaseModel):
     answer: str
 
 
-ChatStreamEvent = ChatStartEvent | ChatDeltaEvent | ChatEndEvent
-STREAM_EVENT_NAMES: dict[str, type[ChatStartEvent] | type[ChatDeltaEvent] | type[ChatEndEvent]] = {
+ChatStreamEvent = ChatStartEvent | ChatToolEvent | ChatDeltaEvent | ChatEndEvent
+STREAM_EVENT_NAMES: dict[str, type[BaseModel]] = {
     "start": ChatStartEvent,
+    "tool": ChatToolEvent,
     "delta": ChatDeltaEvent,
     "end": ChatEndEvent,
 }

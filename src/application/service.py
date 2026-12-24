@@ -1,7 +1,7 @@
 """The use cases of the RAG backend.
 
-Every capability exposed to a client - over HTTP, from the embedded SDK, and (in time) from the CLI and
-MCP server - is implemented here, once, and returns :mod:`src.contracts` models. Driving adapters translate
+Every capability exposed to a client - over HTTP and (in time) from the CLI and MCP server
+- is implemented here, once, and returns :mod:`src.contracts` models. Driving adapters translate
 their input into one of these calls and the result into their own format; they hold no pipeline logic.
 """
 
@@ -13,7 +13,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import BinaryIO
 
+from src.adapters.runtime.concurrency import deadline, deadline_iter
+from src.adapters.vector_stores.builtin import VECTOR_INDEX_TYPES
 from src.application import mappers
+from src.composition.container import Container
 from src.contracts.models import (
     AskRequest,
     AskResponse,
@@ -28,16 +31,26 @@ from src.contracts.models import (
     IngestResponse,
     JobResponse,
     ModelsResponse,
+    OptionsResponse,
+    ProviderInfo,
+    ProviderModelsResponse,
     RetrieveRequest,
     RetrieveResponse,
+    ToolServerInfo,
 )
-from src.core.container import Container
 from src.core.errors import InvalidRequestError, NotFoundError, error_from_code
 from src.core.kinds import parse_kinds
-from src.core.types import JobRecord, JobSpec, RetrievalScope
-from src.ingestion.hints import normalize_language_hint
-from src.ingestion.storage import DataStore
-from src.runtime.concurrency import deadline, deadline_iter
+from src.core.types import (
+    PARSING_STRATEGIES,
+    SEARCH_MODES,
+    AnswerOptions,
+    JobRecord,
+    JobSpec,
+    ParsingStrategy,
+    RetrievalScope,
+)
+from src.services.ingestion.hints import normalize_language_hint
+from src.services.ingestion.storage import DataStore
 
 MAX_PAGE = 500
 
@@ -79,7 +92,18 @@ class RagService:
 
     # --- search ----------------------------------------------------------------------------------
     def _scope(self, request: RetrieveRequest | AskRequest | ChatRequest) -> RetrievalScope:
-        return self._c.retrieval.scope(request.collections, request.kinds, request.sources)
+        return self._c.retrieval.scope(
+            request.collections, request.kinds, request.sources, request.mode, request.top_k
+        )
+
+    @staticmethod
+    def _options(request: AskRequest | ChatRequest) -> AnswerOptions:
+        return AnswerOptions(
+            model=request.model,
+            api_key=request.api_key.get_secret_value() if request.api_key else None,
+            style=request.style,
+            use_tools=request.use_tools,
+        )
 
     async def retrieve(self, request: RetrieveRequest) -> RetrieveResponse:
         scope = self._scope(request)
@@ -94,13 +118,14 @@ class RagService:
     async def ask(self, request: AskRequest) -> AskResponse:
         scope = self._scope(request)
         async with deadline(self._timeout):
-            result = await self._c.answers.ask(request.query, scope, request.model)
+            result = await self._c.answers.ask(request.query, scope, self._options(request))
         return AskResponse(
             query=result.query,
             expanded_queries=result.expanded_queries,
             answer=result.answer,
             model=result.model,
             context=mappers.ranked_context(result.documents),
+            tool_calls=[mappers.tool_use(u) for u in result.tool_uses],
         )
 
     # --- chat ------------------------------------------------------------------------------------
@@ -108,7 +133,10 @@ class RagService:
         scope = self._scope(request)
         async with deadline(self._timeout):
             result = await self._c.chat.chat(
-                request.message, scope, conversation_id=request.conversation_id, model=request.model
+                request.message,
+                scope,
+                conversation_id=request.conversation_id,
+                options=self._options(request),
             )
         return ChatResponse(
             conversation_id=result.conversation_id,
@@ -116,6 +144,7 @@ class RagService:
             standalone_query=result.standalone_query,
             model=result.model,
             context=mappers.ranked_context(result.documents),
+            tool_calls=[mappers.tool_use(u) for u in result.tool_uses],
         )
 
     async def chat_stream(self, request: ChatRequest) -> AsyncIterator[ChatStreamEvent]:
@@ -124,7 +153,7 @@ class RagService:
         are raised, not emitted as events: the caller decides how to present them."""
         scope = self._scope(request)
         events = self._c.chat.stream(
-            request.message, scope, conversation_id=request.conversation_id, model=request.model
+            request.message, scope, conversation_id=request.conversation_id, options=self._options(request)
         )
         async for event in deadline_iter(events, self._timeout):
             yield mappers.stream_event(event)
@@ -133,7 +162,9 @@ class RagService:
         messages = await self._c.chat.history(conversation_id)
         return ConversationResponse(
             conversation_id=conversation_id,
-            messages=[ConversationMessage(role=m.role, content=m.content) for m in messages],
+            messages=[
+                ConversationMessage(role=m.role, content=m.content) for m in messages if m.role != "tool"
+            ],
         )
 
     async def delete_conversation(self, conversation_id: str) -> None:
@@ -148,6 +179,8 @@ class RagService:
         collection: str | None = None,
         image_language: str | None = None,
         kinds: Sequence[str] | None = None,
+        chunker: str | None = None,
+        parsing: ParsingStrategy | None = None,
         force: bool = False,
         wait: bool | None = None,
     ) -> IngestOutcome:
@@ -160,6 +193,10 @@ class RagService:
         c.parsers.for_path(Path(name), spec.parsers)
         normalize_language_hint(image_language, settings.supported_ocr_languages)
         selected = parse_kinds(list(kinds)) if kinds else None
+        if chunker is not None and chunker not in c.registries.chunkers:
+            raise InvalidRequestError(
+                f"unknown chunker '{chunker}'; use one of: {', '.join(c.registries.chunkers.names())}"
+            )
 
         stored = await asyncio.to_thread(c.store.save, spec, name, stream)
         record = await c.jobs.submit(
@@ -169,6 +206,8 @@ class RagService:
                 force=force,
                 image_language=image_language,
                 kinds=selected,
+                chunker=chunker,
+                parsing=parsing,
             )
         )
         if settings.ingest_wait_default if wait is None else wait:
@@ -209,3 +248,34 @@ class RagService:
 
     async def models(self) -> ModelsResponse:
         return mappers.models_response(self._c.config, self._c.models)
+
+    async def providers(self) -> list[ProviderInfo]:
+        return mappers.provider_infos(self._c.registries, self._c.settings)
+
+    async def provider_models(self, provider: str, api_key: str | None) -> ProviderModelsResponse:
+        """What the key (default: the server's) may use, straight from the provider."""
+        async with deadline(self._timeout):
+            found = await self._c.models.available(provider, api_key)
+        return mappers.provider_models(provider, found)
+
+    async def tools(self) -> list[ToolServerInfo]:
+        async with deadline(self._timeout):
+            status = await self._c.tools.status() if self._c.tools else ()
+        return [mappers.tool_server(s) for s in status]
+
+    async def options(self) -> OptionsResponse:
+        r = self._c.registries
+        return OptionsResponse(
+            chat_providers=r.chat_providers.names(),
+            embedding_providers=r.embedding_providers.names(),
+            vector_stores=r.vector_stores.names(),
+            vector_index_types=list(VECTOR_INDEX_TYPES),
+            chunkers=r.chunkers.names(),
+            parsers=r.parsers.names(),
+            parsing_strategies=list(PARSING_STRATEGIES),
+            ocr_engines=r.ocr_engines.names(),
+            retrieval_modes=list(SEARCH_MODES),
+            query_expanders=r.query_expanders.names(),
+            rerankers=r.rerankers.names(),
+            prompt_styles=self._c.styles.names(),
+        )

@@ -3,7 +3,7 @@
 # One Dockerfile, three images - choose with --build-arg EXTRAS:
 #
 #   API replica (small, stateless; no OCR / torch):
-#     docker build -t rag-api    --build-arg EXTRAS=api,mcp .
+#     docker build -t rag-api    --build-arg EXTRAS=api,mcp .          (add qdrant or pgvector for that store)
 #   Ingestion worker (OCR, PDF, DOCX, XLSX; CPU torch by default):
 #     docker build -t rag-worker --build-arg EXTRAS=worker,docx,xlsx .
 #   GPU worker: add  --build-arg TORCH_INDEX=https://download.pytorch.org/whl/cu128
@@ -20,7 +20,7 @@ ARG TORCH_INDEX=https://download.pytorch.org/whl/cpu
 ENV UV_LINK_MODE=copy UV_COMPILE_BYTECODE=1
 RUN pip install --no-cache-dir uv
 WORKDIR /build
-COPY pyproject.toml README.md LICENSE ./
+COPY pyproject.toml README.md LICENSE requirements.txt ./
 COPY src ./src
 RUN uv venv /opt/venv
 ENV VIRTUAL_ENV=/opt/venv PATH=/opt/venv/bin:$PATH
@@ -28,7 +28,8 @@ ENV VIRTUAL_ENV=/opt/venv PATH=/opt/venv/bin:$PATH
 RUN case ",${EXTRAS}," in \
       *,worker,*|*,local,*|*,all,*) uv pip install torch torchvision --index-url "${TORCH_INDEX}" ;; \
     esac
-RUN uv pip install ".[${EXTRAS}]"
+# the lock file as constraints: every image build installs the tested versions
+RUN uv pip install -c requirements.txt ".[${EXTRAS}]"
 
 FROM python:${PYTHON_VERSION}-slim AS runtime
 ARG EXTRAS=api,mcp
@@ -44,7 +45,6 @@ RUN case ",${EXTRAS}," in \
     esac
 RUN useradd --system --create-home --uid 10001 rag && mkdir -p /data /models && chown rag /data /models
 COPY --from=builder /opt/venv /opt/venv
-COPY --chown=rag config /app/config
 USER rag
 WORKDIR /app
 VOLUME ["/data", "/models"]
